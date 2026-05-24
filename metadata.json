@@ -1,0 +1,6 @@
+{
+  "name": "Muslim Daily",
+  "description": "Aplikasi Islami modern lengkap: Jadwal Sholat, Al-Qur’an 30 Juz, Arah Kiblat, Doa, Dzikir, Tracker Ibadah, Kalender Hijriyah, dan Jadwal Puasa Sunnah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
