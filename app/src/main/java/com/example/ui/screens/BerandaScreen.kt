@@ -41,6 +41,7 @@ fun BerandaScreen(
     val nextSalat by viewModel.nextSalatName.collectAsState()
     val currentTime by viewModel.currentTimeText.collectAsState()
     val todayActivity by viewModel.todayTracker.collectAsState()
+    val userName by viewModel.userName.collectAsState()
 
     val gregorianDate = remember {
         SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id", "ID")).format(Date())
@@ -123,10 +124,11 @@ fun BerandaScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Assalamualaikum",
+                                text = "Assalamu'alaikum,\n$userName",
                                 fontSize = 24.sp,
                                 color = Color.White,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 30.sp
                             )
                         }
 

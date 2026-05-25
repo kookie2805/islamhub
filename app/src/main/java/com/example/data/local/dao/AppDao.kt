@@ -4,6 +4,8 @@ import androidx.room.*
 import com.example.data.local.entity.Bookmark
 import com.example.data.local.entity.Note
 import com.example.data.local.entity.Tracker
+import com.example.data.local.entity.CachedSurah
+import com.example.data.local.entity.CachedVerse
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -52,4 +54,21 @@ interface AppDao {
 
     @Query("DELETE FROM spiritual_notes WHERE id = :id")
     suspend fun deleteNoteById(id: Int)
+
+    // Cached Surahs
+    @Query("SELECT * FROM cached_surahs ORDER BY number ASC")
+    fun getAllCachedSurahs(): Flow<List<CachedSurah>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSurahs(surahs: List<CachedSurah>)
+
+    // Cached Verses
+    @Query("SELECT * FROM cached_verses WHERE surahNumber = :surahNum ORDER BY verseNumber ASC")
+    fun getCachedVersesForSurah(surahNum: Int): Flow<List<CachedVerse>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVerses(verses: List<CachedVerse>)
+
+    @Query("SELECT COUNT(*) FROM cached_surahs")
+    suspend fun getCachedSurahsCount(): Int
 }

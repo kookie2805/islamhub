@@ -17,7 +17,8 @@ import com.example.data.local.entity.Tracker
 import com.example.domain.model.*
 import com.example.domain.usecase.SalatTimes
 import com.example.domain.usecase.SalatCalculator
-import com.example.repository.MuslimRepository
+import com.example.repository.*
+import com.example.location.LocationHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -28,10 +29,31 @@ import kotlin.math.*
 
 class MuslimViewModel(application: Application) : AndroidViewModel(application), SensorEventListener {
 
+    // Instantiation of the Repository layer
     private val repository = MuslimRepository(application)
+    private val authRepository = AuthRepository(application)
+    private val quranRepository = QuranRepository(application)
+    private val prayerRepository = PrayerRepository(application)
+    private val articleRepository = ArticleRepository()
+    private val duaRepository = DuaRepository()
+    private val locationHelper = LocationHelper(application)
+
     private val sensorManager = application.getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
-    // UI States from Repository
+    // UI Auth State flows
+    val isLoggedIn = authRepository.isLoggedIn.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val userName = authRepository.userName.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Akhi Muslim")
+    val userEmail = authRepository.userEmail.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "muslim@daily.com")
+    val userPhoto = authRepository.userPhoto.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+    val targetQuran = authRepository.targetQuran.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 10)
+
+    private val _authLoading = MutableStateFlow(false)
+    val authLoading = _authLoading.asStateFlow()
+
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError = _authError.asStateFlow()
+
+    // Preferences and Settings Flows
     val onboardingCompleted = repository.onboardingCompleted.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     val selectedCity = repository.selectedCity.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Jakarta")
     val calculationMethod = repository.calculationMethod.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "KEMENAG")
@@ -49,23 +71,44 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
     val allTrackers = repository.allTrackers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val allNotes = repository.allNotes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val salatTimes = repository.todaySalatTimes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SalatTimes("04:30", "05:45", "12:00", "15:15", "18:00", "19:15"))
+    // Prayer schedule response values
+    private val _salatTimes = MutableStateFlow(SalatTimes("04:30", "05:45", "12:00", "15:15", "18:00", "19:15"))
+    val salatTimes: StateFlow<SalatTimes> = _salatTimes.asStateFlow()
 
-    // Countdown and Clock states
+    private val _sholatLoading = MutableStateFlow(false)
+    val sholatLoading = _sholatLoading.asStateFlow()
+
+    private val _sholatError = MutableStateFlow<String?>(null)
+    val sholatError = _sholatError.asStateFlow()
+
+    // Clock state tickers
+    private val _currentTimeText = MutableStateFlow("12:00")
+    val currentTimeText: StateFlow<String> = _currentTimeText.asStateFlow()
+
     private val _countdownText = MutableStateFlow("Subuh dalam --:--:--")
     val countdownText: StateFlow<String> = _countdownText.asStateFlow()
 
     private val _nextSalatName = MutableStateFlow("Subuh")
     val nextSalatName: StateFlow<String> = _nextSalatName.asStateFlow()
 
-    private val _currentTimeText = MutableStateFlow("12:00")
-    val currentTimeText: StateFlow<String> = _currentTimeText.asStateFlow()
+    // Al-Qur'an State variables
+    private val _quranListLoading = MutableStateFlow(false)
+    val quranListLoading = _quranListLoading.asStateFlow()
 
-    // Quran Screens states
+    private val _quranListError = MutableStateFlow<String?>(null)
+    val quranListError = _quranListError.asStateFlow()
+
+    private val _quranLoading = MutableStateFlow(false)
+    val quranLoading = _quranLoading.asStateFlow()
+
+    private val _quranError = MutableStateFlow<String?>(null)
+    val quranError = _quranError.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    val filteredSurahs = combine(_searchQuery, flow { emit(QuranData.surahs) }) { query, list ->
+    // List of Surahs, reactive to offline / API updates
+    val filteredSurahs = combine(_searchQuery, quranRepository.cachedSurahFlow) { query, list ->
         if (query.isBlank()) {
             list
         } else {
@@ -79,7 +122,22 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
     private val _selectedSurahVerses = MutableStateFlow<List<Verse>>(emptyList())
     val selectedSurahVerses: StateFlow<List<Verse>> = _selectedSurahVerses.asStateFlow()
 
-    // Murottal Simulator
+    // Static Hijri date state from Prayer API
+    val hijriDateString: String
+        get() = prayerRepository.getHijriDateCached()
+
+    // Islamic Articles flow
+    val articlesList = articleRepository.getArticlesFlow().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IslamicArticles.list)
+
+    // Daily supplications & Category search
+    private val _duaSearchQuery = MutableStateFlow("")
+    val duaSearchQuery = _duaSearchQuery.asStateFlow()
+
+    val dailyDuas = _duaSearchQuery.map { query ->
+        duaRepository.getDuasByQuery(query)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), IslamicSupplications.dailyDuas)
+
+    // Audio Playback simulation state
     private val _isAudioPlaying = MutableStateFlow(false)
     val isAudioPlaying: StateFlow<Boolean> = _isAudioPlaying.asStateFlow()
 
@@ -88,14 +146,14 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
 
     private var audioJob: Job? = null
 
-    // Daily habit tracker matching today's date
+    // Tracker details for habits matching today's date
     val todayDateString: String
         get() = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
     val todayTracker = repository.getTrackerForDate(todayDateString)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Tracker(date = todayDateString))
 
-    // Electronic Tasbih & Dhikr Counters
+    // Electronic Tasbih count details
     private val _activeDhikrIndex = MutableStateFlow(0)
     val activeDhikrIndex: StateFlow<Int> = _activeDhikrIndex.asStateFlow()
 
@@ -105,11 +163,11 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
     private val _dhikrType = MutableStateFlow("Pagi") // "Pagi", "Petang", "Mandiri"
     val dhikrType: StateFlow<String> = _dhikrType.asStateFlow()
 
-    // Magnetic Compass Hardware States
+    // Compass Qibla angles
     private val _azimuth = MutableStateFlow(0f)
     val azimuth: StateFlow<Float> = _azimuth.asStateFlow()
 
-    private val _qiblaAngle = MutableStateFlow(295f) // Qibla angle from Indonesia is approx 295 degrees (West-North-West)
+    private val _qiblaAngle = MutableStateFlow(295f)
     val qiblaAngle: StateFlow<Float> = _qiblaAngle.asStateFlow()
 
     private var gravityValues = FloatArray(3)
@@ -118,10 +176,22 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
     private var hasGeomagnetic = false
 
     init {
-        // Start live clock and countdown timer loop
+        // Start running clock timer immediately
         startClockAndTimerLoop()
-        
-        // Register magnetic sensors
+
+        // Sync list of Surahs automatically on initialization
+        syncQuranList()
+
+        // Automatically fetch prayer times when the city name or calculation method settings change
+        viewModelScope.launch {
+            combine(selectedCity, calculationMethod) { city, method ->
+                Pair(city, method)
+            }.collect { (city, method) ->
+                fetchPrayerTimes(city, method)
+            }
+        }
+
+        // Register magnetic direction sensory devices
         val magnSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
         val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         sensorManager.registerListener(this, magnSensor, SensorManager.SENSOR_DELAY_UI)
@@ -131,13 +201,11 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
     private fun startClockAndTimerLoop() {
         viewModelScope.launch {
             while (true) {
-                // Update time display
-                val fullFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                 val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
                 val now = Date()
                 _currentTimeText.value = clockFormat.format(now)
 
-                // Calculate Salat countdown
+                // Sync prayer countdown
                 updateSalatCountdown()
 
                 delay(1000)
@@ -145,15 +213,56 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    private suspend fun fetchPrayerTimes(city: String, method: String, lat: Double? = null, lon: Double? = null) {
+        _sholatLoading.value = true
+        _sholatError.value = null
+        try {
+            val coords = if (lat != null && lon != null) {
+                Pair(lat, lon)
+            } else {
+                SalatCalculator.cityCoordinates[city] ?: Pair(-6.2088, 106.8456)
+            }
+            val times = prayerRepository.getSalatTimes(city, method, coords.first, coords.second)
+            _salatTimes.value = times
+            calculateQiblaBearing(coords.first, coords.second)
+        } catch (e: Exception) {
+            _sholatError.value = "Koneksi bermasalah. Klik untuk memuat ulang."
+        } finally {
+            _sholatLoading.value = false
+        }
+    }
+
+    fun retryFetchSholat() {
+        viewModelScope.launch {
+            fetchPrayerTimes(selectedCity.value, calculationMethod.value)
+        }
+    }
+
+    fun fetchSholatByLocation() {
+        viewModelScope.launch {
+            _sholatLoading.value = true
+            _sholatError.value = null
+            val location = locationHelper.getCurrentLocation()
+            if (location != null) {
+                val (lat, lon) = location
+                val cityName = locationHelper.getCityNameFromCoordinates(lat, lon)
+                repository.saveSelectedCity(cityName)
+                fetchPrayerTimes(cityName, calculationMethod.value, lat, lon)
+            } else {
+                _sholatError.value = "GPS tidak aktif atau izin lokasi ditolak."
+                _sholatLoading.value = false
+            }
+        }
+    }
+
     private fun updateSalatCountdown() {
-        val schedule = salatTimes.value
+        val schedule = _salatTimes.value
         val now = Calendar.getInstance()
         val currHour = now.get(Calendar.HOUR_OF_DAY)
         val currMin = now.get(Calendar.MINUTE)
         val currSec = now.get(Calendar.SECOND)
         val currentInSeconds = currHour * 3600 + currMin * 60 + currSec
 
-        // Convert times to seconds
         val subuhSec = timeToSeconds(schedule.subuh)
         val syuruqSec = timeToSeconds(schedule.syuruq)
         val dzuhurSec = timeToSeconds(schedule.dzuhur)
@@ -186,7 +295,6 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
                 label = "Isya"
             }
             else -> {
-                // Next salat is tomorrow's Subuh
                 nextSec = subuhSec + 24 * 3600
                 label = "Subuh (Esok)"
             }
@@ -208,7 +316,7 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
             val m = parts[1].toInt()
             h * 3600 + m * 60
         } catch (e: Exception) {
-            12 * 3600 // fallback
+            12 * 3600
         }
     }
 
@@ -216,7 +324,6 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
     fun setCity(city: String) {
         viewModelScope.launch {
             repository.saveSelectedCity(city)
-            // recalculate bearing relative to Mekkah for compass
             val (lat, lon) = SalatCalculator.cityCoordinates[city] ?: Pair(-6.2088, 106.8456)
             calculateQiblaBearing(lat, lon)
         }
@@ -244,7 +351,6 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         viewModelScope.launch { repository.saveIntentionalTheme(themeValue) }
     }
 
-    // Toggle specific prayers notification adhan configurations
     fun toggleNotification(prayerName: String, isEnabled: Boolean) {
         viewModelScope.launch {
             when (prayerName.lowercase(Locale.getDefault())) {
@@ -257,7 +363,128 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    // Bookmarks Business Logic
+    // User authentication routines
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
+    fun registerUser(name: String, email: String, pass: String, resultCallback: (Boolean) -> Unit) {
+        if (pass.length < 6) {
+            _authError.value = "Password minimal harus berkuran 6 karakter."
+            resultCallback(false)
+            return
+        }
+        _authLoading.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            val res = authRepository.register(name, email, pass)
+            _authLoading.value = false
+            if (res.isSuccess) {
+                resultCallback(true)
+            } else {
+                _authError.value = res.exceptionOrNull()?.message ?: "Gagal mendaftar akun."
+                resultCallback(false)
+            }
+        }
+    }
+
+    fun loginUser(email: String, pass: String, resultCallback: (Boolean) -> Unit) {
+        _authLoading.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            val res = authRepository.login(email, pass)
+            _authLoading.value = false
+            if (res.isSuccess) {
+                resultCallback(true)
+            } else {
+                _authError.value = res.exceptionOrNull()?.message ?: "E-mail atau password salah."
+                resultCallback(false)
+            }
+        }
+    }
+
+    fun loginWithGoogleUser(email: String, name: String, photoUrl: String, resultCallback: (Boolean) -> Unit) {
+        _authLoading.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            val res = authRepository.loginWithGoogle(email, name, photoUrl)
+            _authLoading.value = false
+            if (res.isSuccess) {
+                resultCallback(true)
+            } else {
+                _authError.value = res.exceptionOrNull()?.message ?: "Gagal masuk dengan Google."
+                resultCallback(false)
+            }
+        }
+    }
+
+    fun logoutUser() {
+        viewModelScope.launch {
+            authRepository.logout()
+        }
+    }
+
+    fun editProfile(name: String, targetCount: Int) {
+        viewModelScope.launch {
+            authRepository.updateProfile(name, targetCount)
+        }
+    }
+
+    // Quran sync routines
+    fun syncQuranList() {
+        viewModelScope.launch {
+            _quranListLoading.value = true
+            _quranListError.value = null
+            val result = quranRepository.syncSurahs()
+            if (result.isFailure) {
+                val hasCached = quranRepository.cachedSurahFlow.first().isNotEmpty()
+                if (!hasCached) {
+                    _quranListError.value = "Gagal memuat daftar Surat. Hubungkan ke internet."
+                }
+            }
+            _quranListLoading.value = false
+        }
+    }
+
+    fun selectSurah(surah: Surah?) {
+        _selectedSurah.value = surah
+        if (surah != null) {
+            _quranLoading.value = true
+            _quranError.value = null
+            viewModelScope.launch {
+                quranRepository.getVersesFlow(surah.number)
+                    .catch { error ->
+                        _quranError.value = "Gagal memuat ayat Quran."
+                        _quranLoading.value = false
+                    }
+                    .collect { list ->
+                        _selectedSurahVerses.value = list
+                        _quranLoading.value = false
+                    }
+            }
+            stopAudio()
+            _audioVerseIndex.value = 0
+        } else {
+            _selectedSurahVerses.value = emptyList()
+        }
+    }
+
+    fun retrySurahDetail() {
+        val current = _selectedSurah.value
+        if (current != null) {
+            selectSurah(current)
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun updateDuaSearchQuery(query: String) {
+        _duaSearchQuery.value = query
+    }
+
+    // Toggle specific Bookmarks
     fun toggleBookmark(surahNum: Int, surahName: String, verse: Verse) {
         viewModelScope.launch {
             val bookmarkedList = allBookmarks.value
@@ -277,7 +504,7 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    // Notes Diary Reflections
+    // Notes writing routines
     fun addReflection(title: String, content: String) {
         viewModelScope.launch {
             if (title.isBlank() || content.isBlank()) return@launch
@@ -296,7 +523,6 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    // Checkbox Trackers
     fun toggleHabit(habitType: String) {
         viewModelScope.launch {
             repository.toggleHabitForDate(todayDateString, habitType)
@@ -304,23 +530,7 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    // Quran view management
-    fun selectSurah(surah: Surah?) {
-        _selectedSurah.value = surah
-        if (surah != null) {
-            _selectedSurahVerses.value = QuranData.getVersesForSurah(surah.number)
-            stopAudio()
-            _audioVerseIndex.value = 0
-        } else {
-            _selectedSurahVerses.value = emptyList()
-        }
-    }
-
-    fun updateSearchQuery(query: String) {
-        _searchQuery.value = query
-    }
-
-    // Audio murottal simulator looping through verses
+    // Murottal Player logic Simulators
     fun toggleAudio() {
         if (_isAudioPlaying.value) {
             stopAudio()
@@ -332,18 +542,17 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
     private fun startAudioSimulation() {
         _isAudioPlaying.value = true
         audioJob = viewModelScope.launch {
-            val verseCount = _selectedSurahVerses.value.size
-            if (verseCount == 0) {
+            val count = _selectedSurahVerses.value.size
+            if (count == 0) {
                 _isAudioPlaying.value = false
                 return@launch
             }
             while (true) {
-                // simulate playing of a single verse
-                delay(6000) // approx 6 seconds per verse
+                delay(6000)
                 if (!_isAudioPlaying.value) break
-                val nextIndex = _audioVerseIndex.value + 1
-                if (nextIndex < verseCount) {
-                    _audioVerseIndex.value = nextIndex
+                val next = _audioVerseIndex.value + 1
+                if (next < count) {
+                    _audioVerseIndex.value = next
                     vibrateDevice(30)
                 } else {
                     stopAudio()
@@ -353,9 +562,9 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    fun playSpecificVerse(index: Int) {
+    fun playSpecificVerse(idx: Int) {
         stopAudio()
-        _audioVerseIndex.value = index
+        _audioVerseIndex.value = idx
         startAudioSimulation()
     }
 
@@ -365,7 +574,7 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         audioJob = null
     }
 
-    // Tasbih operations
+    // Electronic Tasbih digital click routines
     fun setDhikrCategory(type: String) {
         _dhikrType.value = type
         _activeDhikrIndex.value = 0
@@ -385,8 +594,7 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
             _tasbihCount.value = nextCount
             vibrateDevice(60)
             if (nextCount == target) {
-                vibrateDevice(200) // Long vibrate on meeting goal
-                // auto jump to next dhikr after 1.5s delay
+                vibrateDevice(200)
                 viewModelScope.launch {
                     delay(1200)
                     if (list != null && _activeDhikrIndex.value + 1 < list.size) {
@@ -396,7 +604,6 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
                 }
             }
         } else {
-            // cycle or overflow
             _tasbihCount.value = 1
             vibrateDevice(60)
         }
@@ -425,7 +632,6 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    // Helper vibrations triggering
     private fun vibrateDevice(durationMs: Long) {
         val vibrator = getApplication<Application>().getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -436,7 +642,7 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    // Qibla Bearing Calculation From Lat & Lon to Kaaba (Lat: 21.4225, Lon: 39.8262)
+    // Kaaba location bearing calculation from location coordinates
     private fun calculateQiblaBearing(lat: Double, lon: Double) {
         val kaabaLat = 21.4225
         val kaabaLon = 39.8262
@@ -453,7 +659,6 @@ class MuslimViewModel(application: Application) : AndroidViewModel(application),
         _qiblaAngle.value = qHeading.toFloat()
     }
 
-    // Sensor handling overrides
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
             System.arraycopy(event.values, 0, gravityValues, 0, event.values.size)

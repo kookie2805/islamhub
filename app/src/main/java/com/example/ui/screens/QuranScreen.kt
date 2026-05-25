@@ -46,6 +46,8 @@ fun QuranScreen(
 
     val bookmarkList by viewModel.allBookmarks.collectAsState()
     val quranScaleSize by viewModel.quranFontSize.collectAsState()
+    val quranLoading by viewModel.quranLoading.collectAsState()
+    val quranError by viewModel.quranError.collectAsState()
 
     var activeTabSub by remember { mutableStateOf(0) } // 0 = Surah, 1 = Bookmark
 
@@ -264,42 +266,92 @@ fun QuranScreen(
                 Box(
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp)
-                    ) {
-                        // Basmalah on top of surah (exclude Al-Fatihah/At-Tawbah for simplicity)
-                        if (selectedSurah!!.number != 1 && selectedSurah!!.number != 9) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                    when {
+                        quranLoading && versesList.isEmpty() -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                    Spacer(modifier = Modifier.height(16.dp))
                                     Text(
-                                        text = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        text = "Memuat ayat Al-Qur'an secara real-time...",
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                                     )
                                 }
                             }
                         }
+                        quranError != null -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize().padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "Koneksi Terganggu",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = quranError ?: "Gagal memuat detail ayat.",
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                    Button(
+                                        onClick = { viewModel.retrySurahDetail() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                                    ) {
+                                        Text("Coba Lagi", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp)
+                            ) {
+                                // Basmalah on top of surah (exclude Al-Fatihah/At-Tawbah for simplicity)
+                                if (selectedSurah!!.number != 1 && selectedSurah!!.number != 9) {
+                                    item {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 16.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
 
-                        itemsIndexed(versesList) { index, verse ->
-                            val isCurrentAudioVerse = isPlaying && index == playingVerseIndex
-                            val isThisBookmarked = bookmarkList.any { it.surahNumber == selectedSurah!!.number && it.verseNumber == verse.number }
+                                itemsIndexed(versesList) { index, verse ->
+                                    val isCurrentAudioVerse = isPlaying && index == playingVerseIndex
+                                    val isThisBookmarked = bookmarkList.any { it.surahNumber == selectedSurah!!.number && it.verseNumber == verse.number }
 
-                            VerseReadRow(
-                                verse = verse,
-                                isPlayingHighlight = isCurrentAudioVerse,
-                                isBookmarked = isThisBookmarked,
-                                quranTextScale = quranScaleSize,
-                                onPlayClick = { viewModel.playSpecificVerse(index) },
-                                onBookmarkToggle = { viewModel.toggleBookmark(selectedSurah!!.number, selectedSurah!!.latinName, verse) }
-                            )
+                                    VerseReadRow(
+                                        verse = verse,
+                                        isPlayingHighlight = isCurrentAudioVerse,
+                                        isBookmarked = isThisBookmarked,
+                                        quranTextScale = quranScaleSize,
+                                        onPlayClick = { viewModel.playSpecificVerse(index) },
+                                        onBookmarkToggle = { viewModel.toggleBookmark(selectedSurah!!.number, selectedSurah!!.latinName, verse) }
+                                    )
+                                }
+                            }
                         }
                     }
 

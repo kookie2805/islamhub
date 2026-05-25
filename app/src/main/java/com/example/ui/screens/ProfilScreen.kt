@@ -419,6 +419,68 @@ fun ProfilScreen(
                                         ThemePill(label = "Terang", isActive = appThemeMode == 1, onClick = { viewModel.updateTheme(1) })
                                         ThemePill(label = "Gelap", isActive = appThemeMode == 2, onClick = { viewModel.updateTheme(2) })
                                     }
+
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                    Divider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                                    Spacer(modifier = Modifier.height(20.dp))
+
+                                    Text(text = "Ubah Profil Pengguna", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    val currentName by viewModel.userName.collectAsState()
+                                    val currentTarget by viewModel.targetQuran.collectAsState()
+                                    var editedName by remember(currentName) { mutableStateOf(currentName) }
+                                    var editedTarget by remember(currentTarget) { mutableStateOf(currentTarget) }
+
+                                    Text(text = "Nama Lengkap Anda", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    OutlinedTextField(
+                                        value = editedName,
+                                        onValueChange = { 
+                                            editedName = it
+                                            viewModel.editProfile(it, editedTarget)
+                                        },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)
+                                        ),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("profile_name_edit_input")
+                                    )
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    Text(text = "Target Hafalan/Bacaan Harian ($editedTarget Ayat)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                    Slider(
+                                        value = editedTarget.toFloat(),
+                                        onValueChange = { 
+                                            val nv = it.toInt()
+                                            editedTarget = nv
+                                            viewModel.editProfile(editedName, nv)
+                                        },
+                                        valueRange = 5f..50f,
+                                        steps = 9,
+                                        colors = SliderDefaults.colors(
+                                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                                            thumbColor = MaterialTheme.colorScheme.tertiary
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Spacer(modifier = Modifier.height(28.dp))
+                                    
+                                    Button(
+                                        onClick = { viewModel.logoutUser() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("logout_button")
+                                    ) {
+                                        Icon(Icons.Default.Logout, contentDescription = "Log Out", tint = Color.White)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Keluar dari Akun", fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
                                 }
                             }
                         }

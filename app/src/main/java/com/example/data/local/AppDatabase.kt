@@ -8,8 +8,10 @@ import com.example.data.local.dao.AppDao
 import com.example.data.local.entity.Bookmark
 import com.example.data.local.entity.Note
 import com.example.data.local.entity.Tracker
+import com.example.data.local.entity.CachedSurah
+import com.example.data.local.entity.CachedVerse
 
-@Database(entities = [Bookmark::class, Tracker::class, Note::class], version = 1, exportSchema = false)
+@Database(entities = [Bookmark::class, Tracker::class, Note::class, CachedSurah::class, CachedVerse::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     
     abstract fun appDao(): AppDao
@@ -24,7 +26,8 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "muslim_daily_db"
-                ).build()
+                ).fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }
